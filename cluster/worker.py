@@ -1,4 +1,8 @@
+import multiprocessing
 import sys
+import os
+import time
+
 import queue as Queue
 
 __all__ = ['WorkerNode']
@@ -20,3 +24,24 @@ def single_worker(envir_code, func_name, job_q, result_q, error_q, history_d, ho
             error_msg = f"Worker Node '{hostname}': " + "; ".join([repr(e) for e in exc_info])
             error_q.put(error_msg)
             return
+
+
+def mp_apply(envir_code, func_name, job_q, result_q, error_q, history_d, hostname, nprocs):
+    procs = [
+        multiprocessing.Process(
+            target=single_worker,
+            args=(envir_code, func_name, job_q, result_q, error_q, history_d, hostname)
+        )
+        for _ in range(nprocs)
+    ]
+    for p in procs:
+        p.start()
+    for p in procs:
+        p.join()
+
+
+def heartbeat(worker_queue, hostname, nprocs, status):
+    while True:
+        if not worker_queue.empty():
+            worker_queue.put((hostname, nprocs, os.getpid(), status.value))
+        time.sleep(0.01)
