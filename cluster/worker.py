@@ -100,3 +100,42 @@ class WorkerNode:
             self.dict_of_job_history = self.manager.dict_of_job_history()
         except Exception:
             sys.exit("[ERROR] Failed to connect to Master Node.")
+
+    def join_cluster(self):
+        self.connect()
+        if not self.connected:
+            return
+
+        self.heartbeat_process = multiprocessing.Process(
+            target=heartbeat,
+            args=(self.queue_of_worker_list, self.worker_hostname, self.nprocs, self.working_status)
+        )
+        self.heartbeat_process.start()
+
+        if not self.quiet:
+            print(f'[{datetime.datetime.now()}] Listening to Master node {self.IP}:{self.PORT}')
+
+        while True:
+            try:
+                if not self.job_q.empty() and self.error_q.empty():
+                    if not self.quiet:
+                        print(f"[{datetime.datetime.now()}] Working on tasks...")
+
+                    try:
+                        envir = self.envir_to_use.get(timeout=3)
+                        self.envir_to_use.put(envir)
+                        func_name = self.target_func.get(timeout=3)
+                        self.target_func.put(func_name)
+                    except Exception:
+                        sys.exit("[ERROR] Failed to retrieve environment or task function.")
+
+                    self.working_status.value = 1
+                    mp_apply(envir, func_name, self.job_q, self.result_q, self.error_q, self.dict_of_job_history, self.worker_hostname, self.nprocs)
+                    if not self.quiet:
+                        print(f"[{datetime.datetime.now()}] Tasks finished.")
+                    self.working_status.value = 0
+
+            except EOFError:
+                print(f"[{datetime.datetime.now()}] Lost connection with Master node.")
+                sys.exit(1)
+            time.sleep(0.1)
