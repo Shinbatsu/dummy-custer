@@ -1,3 +1,9 @@
+import time
+import random
+import string
+from functools import partial
+from socket import getfqdn
+from multiprocessing import Process, cpu_count
 from multiprocessing.managers import SyncManager, DictProxy
 from queue import Queue as _Queue
 from cluster import WorkerNode
@@ -35,3 +41,68 @@ def clear_queue(q):
 def start_worker_in_background(host, port, authkey, nprocs, quiet=False):
     worker = WorkerNode(host, port, authkey, nprocs, quiet)
     worker.join_cluster()
+
+
+class MasterNode:
+    def __init__(self, host='127.0.0.1', port=8888, authkey=None, chunksize=50):
+        assert isinstance(authkey, (str, bytes)) or authkey is None, \
+            "authkey must be str, bytes, or None (random key generated if None)."
+        if isinstance(authkey, str):
+            authkey = authkey.encode()
+
+        self.host = host
+        self.port = port
+        self.authkey = authkey or ''.join(random.choices(string.ascii_uppercase, k=6)).encode()
+        self.chunksize = chunksize
+
+        self.server_status = 'off'
+        self.as_worker = False
+        self.target_fun = None
+        self.master_fqdn = getfqdn()
+        self.pid_as_worker_on_master = None
+
+        self.job_q = Queue()
+        self.result_q = Queue()
+        self.error_q = Queue()
+        self.get_envir = Queue()
+        self.target_function = Queue()
+        self.raw_queue_of_worker_list = Queue()
+        self.raw_dict_of_job_history = dict()
+
+    def _register_queues(self):
+        """Register all queues and dicts with JobQueueManager."""
+        items = {
+            'get_job_q': self.job_q,
+            'get_result_q': self.result_q,
+            'get_error_q': self.error_q,
+            'get_envir': self.get_envir,
+            'target_function': self.target_function,
+            'queue_of_worker_list': self.raw_queue_of_worker_list,
+            'dict_of_job_history': (self.raw_dict_of_job_history, DictProxy)
+        }
+        for name, value in items.items():
+            if isinstance(value, tuple):
+                JobQueueManager.register(name, callable=partial(get_fun, value[0]), proxytype=value[1])
+            else:
+                JobQueueManager.register(name, callable=partial(get_fun, value))
+
+    def join_as_worker(self):
+        if self.as_worker:
+            print("[WARNING] Node already joined as a worker.")
+            return
+
+        self.process_as_worker = Process(
+            target=start_worker_in_background,
+            args=(self.host, self.port, self.authkey, cpu_count(), True)
+        )
+        self.process_as_worker.start()
+
+        while not any(w[0] == self.master_fqdn for w in self.list_workers()):
+            time.sleep(0.1)
+
+        self.pid_as_worker_on_master = next(
+            (w[2] for w in self.list_workers() if w[0] == self.master_fqdn),
+            None
+        )
+        self.as_worker = True
+        print(f"[INFO] Node joined cluster as Worker (CPU count: {cpu_count()}, PID: {self.process_as_worker.pid}).")
