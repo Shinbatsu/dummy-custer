@@ -6,8 +6,11 @@ from socket import getfqdn
 from multiprocessing import Process, cpu_count
 from multiprocessing.managers import SyncManager, DictProxy
 from queue import Queue as _Queue
-from cluster import WorkerNode
+import datetime
+import os
+import signal
 
+from cluster import WorkerNode
 __all__ = ['MasterNode', 'Queue', 'get_fun', 'clear_queue', 'start_worker_in_background']
 
 
@@ -106,3 +109,38 @@ class MasterNode:
         )
         self.as_worker = True
         print(f"[INFO] Node joined cluster as Worker (CPU count: {cpu_count()}, PID: {self.process_as_worker.pid}).")
+
+    def start_master_server(self, join_as_worker=True):
+        self._register_queues()
+        self.manager = JobQueueManager(address=(self.host, self.port), authkey=self.authkey)
+        self.manager.start()
+
+        self.server_status = 'on'
+        print(f"[{datetime.datetime.now()}] Master Node started at {self.host}:{self.port} "
+              f"with authkey `{self.authkey.decode()}`.")
+        self.shared_job_q = self.manager.get_job_q()
+        self.shared_result_q = self.manager.get_result_q()
+        self.shared_error_q = self.manager.get_error_q()
+        self.share_envir = self.manager.get_envir()
+        self.share_target_fun = self.manager.target_function()
+        self.queue_of_worker_list = self.manager.queue_of_worker_list()
+        self.dict_of_job_history = self.manager.dict_of_job_history()
+
+        if join_as_worker:
+            self.join_as_worker()
+
+    def stop_as_worker(self):
+        """Stop the master node acting as a worker node."""
+        try:
+            if getattr(self, 'pid_as_worker_on_master', None):
+                os.kill(self.pid_as_worker_on_master, signal.SIGTERM)
+                self.pid_as_worker_on_master = None
+
+            if hasattr(self, 'process_as_worker'):
+                self.process_as_worker.terminate()
+
+        except AttributeError:
+            print("[WARNING] The master node has not started as a worker yet.")
+        finally:
+            self.as_worker = False
+            print("[INFO] The master node has stopped working as a worker node.")
