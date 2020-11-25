@@ -2,6 +2,7 @@ import time
 import random
 import string
 from functools import partial
+from types import FunctionType
 from socket import getfqdn
 from multiprocessing import Process, cpu_count
 from multiprocessing.managers import SyncManager, DictProxy
@@ -9,8 +10,8 @@ from queue import Queue as _Queue
 import datetime
 import os
 import signal
-
 from cluster import WorkerNode
+
 __all__ = ['MasterNode', 'Queue', 'get_fun', 'clear_queue', 'start_worker_in_background']
 
 
@@ -171,3 +172,66 @@ class MasterNode:
     def load_args(self, args):
         """Load arguments to share with workers. Args should be a list."""
         self.args_to_share_to_workers = args
+
+
+    def __check_target_function(self):
+        """Verify that the target function exists in the environment."""
+        try:
+            exec(self.envir_statements)
+        except Exception as e:
+            print("[ERROR] The environment statements can't be executed:", e)
+            raise
+
+        return self.target_fun in locals() and isinstance(locals()[self.target_fun], FunctionType)
+    
+    def execute(self):
+        """Distribute tasks to worker nodes and aggregate results."""
+        clear_queue(self.shared_error_q)
+        if not self.target_fun:
+            print("[ERROR] Target function is not registered yet.")
+            return None
+        if not self.__check_target_function():
+            print(f"[ERROR] Target function `{self.target_fun}` can't be built with the given environment.")
+            return None
+        if len(self.args_to_share_to_workers) != len(set(self.args_to_share_to_workers)):
+            print("[ERROR] Arguments to share with workers must be unique.")
+            return None
+        if not self.list_workers():
+            print("[ERROR] No worker node is available. Can't execute tasks.")
+            return None
+
+        print(f"[{datetime.datetime.now()}] Assigning jobs to worker nodes.")
+        self.share_envir.put(self.envir_statements)
+        self.share_target_fun.put(self.target_fun)
+
+        for i in range(0, len(self.args_to_share_to_workers), self.chunksize):
+            self.shared_job_q.put((i, self.args_to_share_to_workers[i:i+self.chunksize]))
+
+        num_results = 0
+        result_dict = {}
+        completed_jobs = []
+
+        while num_results < len(self.args_to_share_to_workers):
+            if not self.list_workers():
+                print(f"[{datetime.datetime.now()}][Warning] No valid worker node available. Waiting...")
+                time.sleep(0.5)
+                continue
+            if self.shared_job_q.empty() and sum(w[3] for w in self.list_workers()) == 0:
+                self.__requeue_unfinished_jobs(completed_jobs, result_dict)
+            if not self.shared_error_q.empty():
+                print("[ERROR] Remote worker error:")
+                print(self.shared_error_q.get())
+                self.__clear_all_queues()
+                return None
+            while not self.shared_result_q.empty():
+                try:
+                    job_id, out_dict = self.shared_result_q.get(False)
+                    result_dict.update(out_dict)
+                    completed_jobs.append(job_id)
+                    num_results += len(out_dict)
+                except Exception:
+                    pass
+
+        print(f"[{datetime.datetime.now()}] Aggregating on Master node...")
+        self.__clear_all_queues()
+        return result_dict
