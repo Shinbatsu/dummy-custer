@@ -144,3 +144,30 @@ class MasterNode:
         finally:
             self.as_worker = False
             print("[INFO] The master node has stopped working as a worker node.")
+
+    def list_workers(self):
+        """Return a list of connected worker nodes."""
+        self.queue_of_worker_list.put(".")
+        time.sleep(0.3)
+        
+        workers = []
+        while not self.queue_of_worker_list.empty():
+            workers.append(self.queue_of_worker_list.get())
+
+        return list({w for w in workers if w != "."})
+
+    def load_envir(self, source, from_file=True):
+        """Load environment statements from a file or a string."""
+        if from_file:
+            with open(source, 'r') as f:
+                self.envir_statements = f.read()
+        else:
+            self.envir_statements = source
+
+    def register_target_function(self, fun_name):
+        """Register the function name to execute on workers."""
+        self.target_fun = fun_name
+
+    def load_args(self, args):
+        """Load arguments to share with workers. Args should be a list."""
+        self.args_to_share_to_workers = args
