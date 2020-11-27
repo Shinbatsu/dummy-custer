@@ -145,7 +145,6 @@ class MasterNode:
         finally:
             self.as_worker = False
             print("[INFO] The master node has stopped working as a worker node.")
-
     def list_workers(self):
         """Return a list of connected worker nodes."""
         self.queue_of_worker_list.put(".")
@@ -172,7 +171,6 @@ class MasterNode:
     def load_args(self, args):
         """Load arguments to share with workers. Args should be a list."""
         self.args_to_share_to_workers = args
-
 
     def __check_target_function(self):
         """Verify that the target function exists in the environment."""
@@ -235,3 +233,37 @@ class MasterNode:
         print(f"[{datetime.datetime.now()}] Aggregating on Master node...")
         self.__clear_all_queues()
         return result_dict
+
+    def shutdown(self):
+        """Shutdown the master node and stop worker if needed."""
+        if getattr(self, 'as_worker', False):
+            self.stop_as_worker()
+
+        if getattr(self, 'server_status', 'off') == 'on':
+            self.manager.shutdown()
+            self.server_status = "off"
+            print("[INFO] The master node is shut down.")
+        else:
+            print("[WARNING] The master node is not started yet or already shut down.")
+            
+    def __clear_all_queues(self):
+        for q in [self.shared_job_q, self.shared_result_q, self.share_envir, self.share_target_fun, self.shared_error_q]:
+            clear_queue(q)
+        self.dict_of_job_history.clear()
+
+    def __requeue_unfinished_jobs(self, completed_jobs, result_dict):
+        """Re-queue jobs that weren't completed."""
+        while not self.shared_result_q.empty():
+            try:
+                job_id, out_dict = self.shared_result_q.get(False)
+                result_dict.update(out_dict)
+                completed_jobs.append(job_id)
+            except Exception:
+                pass
+
+        for job_id in completed_jobs:
+            self.dict_of_job_history.pop(job_id, None)
+
+        for job_id in list(self.dict_of_job_history.keys()):
+            print(f"Putting job {job_id} back into the queue")
+            self.shared_job_q.put((job_id, self.args_to_share_to_workers[job_id:job_id+self.chunksize]))
