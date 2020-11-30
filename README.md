@@ -43,3 +43,46 @@ master.register_target_function("f")
 ```python
 master.load_args(range(10))
 ```
+
+
+## Examples
+
+**1. Pi estimation**
+```python
+from random import random
+envir = "throw = lambda _: (random()*2-1)**2 + (random()*2-1)**2 < 1"
+master.load_envir(envir, from_file=False)
+master.register_target_function("throw")
+master.load_args(range(int(1e6)))
+res = master.execute()
+print("Pi ≈", 4.0 * sum(res.values()) / 1e6)
+```
+
+**2. Factorization**
+```python
+envir = '''
+def factorize(n):
+    factors, p = [], 2
+    while n > 1:
+        if n % p == 0: factors.append(p); n //= p
+        else: p += 1 if p == 2 else 2
+    return factors
+'''
+master.load_envir(envir, from_file=False)
+master.register_target_function("factorize")
+master.load_args([999999999999 + 2*i for i in range(5000)])
+res = master.execute()
+```
+
+**3. Multiple arguments**
+```python
+master.load_envir("f = lambda x: x[0] + x[1]", from_file=False)
+master.register_target_function("f")
+master.load_args([(1,2), (3,4)])
+print(master.execute())
+```
+
+**Shutdown**
+```python
+master.shutdown()
+```
